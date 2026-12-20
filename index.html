@@ -5517,6 +5517,35 @@
     }
   }
 
+  // Marca, en ESTE dispositivo, que ya se completó alguna vez una
+  // sincronización exitosa con la nube — para distinguir "este aparato ya
+  // vivía sincronizado" de "esta es la primera vez que inicia sesión acá".
+  // Esa distinción es clave: la primera vez, el dispositivo puede traer
+  // datos locales (pedidos, perfiles...) que todavía nadie subió a la
+  // nube, y hay que combinarlos en vez de pisarlos con lo que ya hubiera
+  // en la cuenta (ver combinarSinPerder más abajo).
+  const YA_SINCRONIZADO_KEY = 'calc3d_ya_sincronizado_con_nube';
+  function yaSincronizadoAntes(){
+    try{ return localStorage.getItem(YA_SINCRONIZADO_KEY) === '1'; }catch(e){ return false; }
+  }
+  function marcarSincronizado(){
+    try{ localStorage.setItem(YA_SINCRONIZADO_KEY, '1'); }catch(e){}
+  }
+  // Unión de ambas listas sin perder nada de ninguna de las dos, evitando
+  // duplicar entradas que ya sean exactamente iguales (comparando su
+  // contenido, no solo su posición en el array).
+  function combinarSinPerder(local, nube){
+    const vistos = new Set();
+    const resultado = [];
+    for(const item of [...(Array.isArray(nube) ? nube : []), ...(Array.isArray(local) ? local : [])]){
+      const clave = JSON.stringify(item);
+      if(vistos.has(clave)) continue;
+      vistos.add(clave);
+      resultado.push(item);
+    }
+    return resultado;
+  }
+
   async function loadCloudData(notify){
     cloudDataLoaded = false;
     try{
@@ -5531,16 +5560,35 @@
       const snap = await ref.get({ source: 'server' });
       if(snap.exists){
         const data = snap.data() || {};
-        if(Array.isArray(data.profiles)){ profiles = data.profiles; localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles)); renderProfiles(); }
-        if(Array.isArray(data.history)){ history = data.history; localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); renderHistory(); }
-        if(Array.isArray(data.orders)){ orders = data.orders; localStorage.setItem(ORDERS_KEY, JSON.stringify(orders)); renderOrders(); }
-        if(Array.isArray(data.cuentasBancarias)){ cuentasBancarias = data.cuentasBancarias; localStorage.setItem(CUENTAS_KEY, JSON.stringify(cuentasBancarias)); renderCuentasBancarias(); }
-        if(Array.isArray(data.notas)){ notas = data.notas; localStorage.setItem(NOTES_KEY, JSON.stringify(notas)); renderNotes(); }
+        // Si este dispositivo nunca sincronizó antes, puede traer datos
+        // locales (agregados sin sesión iniciada) que la nube no conoce
+        // todavía — combinarlos en vez de pisarlos. Un dispositivo que ya
+        // vivía sincronizado, en cambio, confía directo en la nube (así
+        // sí se reflejan los borrados hechos desde otro dispositivo).
+        const primeraVezAca = !yaSincronizadoAntes();
+        let huboQueSubirCombinado = false;
+        function aplicar(valorNube, valorLocalActual, key, render){
+          if(valorNube === undefined && !primeraVezAca) return valorLocalActual;
+          const combinado = primeraVezAca ? combinarSinPerder(valorLocalActual, valorNube) : (Array.isArray(valorNube) ? valorNube : valorLocalActual);
+          if(primeraVezAca && JSON.stringify(combinado) !== JSON.stringify(valorNube || [])) huboQueSubirCombinado = true;
+          localStorage.setItem(key, JSON.stringify(combinado));
+          render();
+          return combinado;
+        }
+        profiles = aplicar(data.profiles, profiles, PROFILES_KEY, renderProfiles);
+        history = aplicar(data.history, history, HISTORY_KEY, renderHistory);
+        orders = aplicar(data.orders, orders, ORDERS_KEY, renderOrders);
+        cuentasBancarias = aplicar(data.cuentasBancarias, cuentasBancarias, CUENTAS_KEY, renderCuentasBancarias);
+        notas = aplicar(data.notas, notas, NOTES_KEY, renderNotes);
+        if(huboQueSubirCombinado){
+          await ref.set({ profiles, history, orders, cuentasBancarias, notas }, { merge: true });
+        }
       } else {
         // Primera vez con esta cuenta: sube lo que ya tenías guardado en este dispositivo.
         await ref.set({ profiles, history, orders, cuentasBancarias, notas }, { merge: true });
       }
       cloudDataLoaded = true;
+      marcarSincronizado();
       flushCloudSyncPendiente();
       if(notify) showToast('Sesión iniciada — datos sincronizados');
     }catch(e){
@@ -5583,11 +5631,20 @@
   // "Iniciar sesión con Google").
   let authInitialized = false;
   if(firebaseReady){
-    firebase.auth().onAuthStateChanged(user => {
+    firebase.auth().onAuthStateChanged(async user => {
       currentUser = user;
       updateAccountUI();
       if(user){
-        loadCloudData(authInitialized);
+        // Esperar a que termine loadCloudData() antes de arrancar el
+        // listener en vivo es a propósito: el listener pisa directo lo
+        // que ya haya local con lo que llegue de la nube (necesario para
+        // reflejar cambios/borrados hechos desde otro dispositivo), y eso
+        // es seguro recién UNA VEZ que loadCloudData() ya combinó (sin
+        // perder nada) los datos locales de este dispositivo si era la
+        // primera vez que iniciaba sesión acá. Arrancarlo en paralelo
+        // podía ganarle la carrera a esa combinación y pisar datos locales
+        // todavía no subidos — justo el bug que esto corrige.
+        await loadCloudData(authInitialized);
         startCloudListener();
         // Reactiva el push nativo solo (sin volver a pedir permiso si ya
         // estaba concedido) cada vez que se abre la app con sesión ya
