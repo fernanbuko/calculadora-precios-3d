@@ -2201,6 +2201,19 @@
   </div>
 
   <div class="card">
+    <p class="card-title">Mantenimiento</p>
+    <div class="field" style="border-bottom:none; padding:0;">
+      <div>
+        <label for="eliminarDuplicadosBtn">Eliminar duplicados</label>
+        <small>Si una sincronización dejó pedidos, perfiles, historial o notas repetidos, esto los limpia sin borrar nada que sea distinto</small>
+      </div>
+      <div class="input-box">
+        <button type="button" class="btn" id="eliminarDuplicadosBtn">Eliminar duplicados</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
     <p class="card-title">Restablecer</p>
     <div class="field" style="border-bottom:none; padding:0;">
       <div>
@@ -5564,6 +5577,51 @@
     }
     return resultado;
   }
+
+  // Limpieza manual para los pedidos/perfiles/historial/notas que ya habían
+  // quedado duplicados ANTES de este fix (el fix evita duplicados nuevos,
+  // pero no corrige retroactivamente los que ya se guardaron mal). Dedupea
+  // por contenido exacto (misma lógica que combinarSinPerder), conservando
+  // la primera aparición de cada uno.
+  function quitarDuplicadosDeLista(lista){
+    const vistos = new Set();
+    const resultado = [];
+    let eliminados = 0;
+    for(const item of (Array.isArray(lista) ? lista : [])){
+      const clave = claveEstableDeContenido(item);
+      if(vistos.has(clave)){ eliminados++; continue; }
+      vistos.add(clave);
+      resultado.push(item);
+    }
+    return { resultado, eliminados };
+  }
+
+  function eliminarDuplicados(){
+    const listas = [
+      { key: PROFILES_KEY, get: () => profiles, set: v => { profiles = v; }, render: renderProfiles },
+      { key: HISTORY_KEY, get: () => history, set: v => { history = v; }, render: renderHistory },
+      { key: ORDERS_KEY, get: () => orders, set: v => { orders = v; }, render: renderOrders },
+      { key: CUENTAS_KEY, get: () => cuentasBancarias, set: v => { cuentasBancarias = v; }, render: renderCuentasBancarias },
+      { key: NOTES_KEY, get: () => notas, set: v => { notas = v; }, render: renderNotes },
+    ];
+    let totalEliminados = 0;
+    for(const lista of listas){
+      const { resultado, eliminados } = quitarDuplicadosDeLista(lista.get());
+      if(eliminados > 0){
+        lista.set(resultado);
+        saveJSON(lista.key, resultado);
+        lista.render();
+        totalEliminados += eliminados;
+      }
+    }
+    showToast(totalEliminados > 0
+      ? `Se eliminaron ${totalEliminados} duplicado${totalEliminados === 1 ? '' : 's'}`
+      : 'No se encontraron duplicados');
+  }
+  document.getElementById('eliminarDuplicadosBtn').addEventListener('click', async () => {
+    if(!(await showConfirm('¿Buscar y eliminar pedidos, perfiles, historial o notas duplicados? No se borra nada que sea distinto.', 'Eliminar duplicados'))) return;
+    eliminarDuplicados();
+  });
 
   async function loadCloudData(notify){
     cloudDataLoaded = false;
