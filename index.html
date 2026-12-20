@@ -5531,6 +5531,25 @@
   function marcarSincronizado(){
     try{ localStorage.setItem(YA_SINCRONIZADO_KEY, '1'); }catch(e){}
   }
+  // JSON.stringify depende del orden en que se insertaron las propiedades
+  // del objeto — y Firestore NO garantiza devolver los campos en ese mismo
+  // orden al leerlos de vuelta. Sin esto, dos pedidos con el mismo
+  // contenido pero las propiedades en otro orden se veían como "distintos"
+  // y la combinación de abajo los duplicaba en vez de reconocerlos como
+  // el mismo pedido. Ordenando las claves recursivamente antes de
+  // comparar, el orden de origen deja de importar.
+  function ordenarClavesRecursivo(valor){
+    if(Array.isArray(valor)) return valor.map(ordenarClavesRecursivo);
+    if(valor && typeof valor === 'object'){
+      const ordenado = {};
+      for(const clave of Object.keys(valor).sort()) ordenado[clave] = ordenarClavesRecursivo(valor[clave]);
+      return ordenado;
+    }
+    return valor;
+  }
+  function claveEstableDeContenido(item){
+    return JSON.stringify(ordenarClavesRecursivo(item));
+  }
   // Unión de ambas listas sin perder nada de ninguna de las dos, evitando
   // duplicar entradas que ya sean exactamente iguales (comparando su
   // contenido, no solo su posición en el array).
@@ -5538,7 +5557,7 @@
     const vistos = new Set();
     const resultado = [];
     for(const item of [...(Array.isArray(nube) ? nube : []), ...(Array.isArray(local) ? local : [])]){
-      const clave = JSON.stringify(item);
+      const clave = claveEstableDeContenido(item);
       if(vistos.has(clave)) continue;
       vistos.add(clave);
       resultado.push(item);
@@ -5570,7 +5589,7 @@
         function aplicar(valorNube, valorLocalActual, key, render){
           if(valorNube === undefined && !primeraVezAca) return valorLocalActual;
           const combinado = primeraVezAca ? combinarSinPerder(valorLocalActual, valorNube) : (Array.isArray(valorNube) ? valorNube : valorLocalActual);
-          if(primeraVezAca && JSON.stringify(combinado) !== JSON.stringify(valorNube || [])) huboQueSubirCombinado = true;
+          if(primeraVezAca && claveEstableDeContenido(combinado) !== claveEstableDeContenido(valorNube || [])) huboQueSubirCombinado = true;
           localStorage.setItem(key, JSON.stringify(combinado));
           render();
           return combinado;
