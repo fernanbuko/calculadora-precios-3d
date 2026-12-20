@@ -3058,11 +3058,23 @@
     if(cloudField) syncFieldToCloud(cloudField, value);
   }
 
+  // Mientras loadCloudData() todavía está trayendo los datos de la cuenta
+  // (pasa un instante en cada apertura de la app), cloudDataLoaded sigue
+  // en false — guardar algo justo en ese momento NO debe perderse en
+  // silencio: se encola y se reintenta en cuanto termine esa carga (ver
+  // flushCloudSyncPendiente(), llamado desde loadCloudData()).
+  let cloudSyncPendiente = {};
   function syncFieldToCloud(field, value){
-    if(!currentUser || !firestoreDb || !cloudDataLoaded) return;
+    if(!currentUser || !firestoreDb) return;
+    if(!cloudDataLoaded){ cloudSyncPendiente[field] = value; return; }
     firestoreDb.collection('calc3d_usuarios').doc(currentUser.uid)
       .set({ [field]: value }, { merge: true })
       .catch(() => { showToast('No se pudo guardar en la nube — se guardó en este dispositivo'); });
+  }
+  function flushCloudSyncPendiente(){
+    const pendientes = cloudSyncPendiente;
+    cloudSyncPendiente = {};
+    for(const field in pendientes) syncFieldToCloud(field, pendientes[field]);
   }
 
   // ---------- extra costs (consumibles) ----------
@@ -5483,8 +5495,13 @@
   function updateAccountUI(){
     const signedIn = !!currentUser;
     accountLabel.textContent = signedIn ? (currentUser.displayName || currentUser.email || 'Cuenta de Google') : 'Invitado (sin sincronizar)';
+    // Mostrar el email (no solo el nombre) es a propósito: el nombre puede
+    // repetirse entre cuentas distintas de la misma persona (personal,
+    // laboral...), y para que los datos se sincronicen entre dispositivos
+    // hace falta que sea EXACTAMENTE la misma cuenta en los dos — el email
+    // es lo único que lo confirma sin lugar a dudas.
     accountSub.textContent = signedIn
-      ? 'Tus pedidos, perfiles e historial se guardan en tu cuenta y los ves en cualquier dispositivo.'
+      ? (currentUser.email ? `Sincronizando con ${currentUser.email}` : 'Tus pedidos, perfiles e historial se guardan en tu cuenta y los ves en cualquier dispositivo.')
       : 'Inicia sesión con Google para guardar tus pedidos, perfiles e historial en la nube.';
     googleSignInBtn.classList.toggle('hidden', signedIn);
     signOutBtn.classList.toggle('hidden', !signedIn);
@@ -5524,9 +5541,11 @@
         await ref.set({ profiles, history, orders, cuentasBancarias, notas }, { merge: true });
       }
       cloudDataLoaded = true;
+      flushCloudSyncPendiente();
       if(notify) showToast('Sesión iniciada — datos sincronizados');
     }catch(e){
       cloudDataLoaded = true;
+      flushCloudSyncPendiente();
       if(notify) showToast('No se pudo sincronizar con la nube');
     }
   }
