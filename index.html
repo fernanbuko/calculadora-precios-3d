@@ -101,7 +101,7 @@
   }
   .tab-bar-btn .tab-icon{ font-size: 20px; line-height: 1; }
   .tab-bar-btn .tab-label{ font-size: 10.5px; font-weight: 600; letter-spacing: .01em; }
-  .top-ajustes-btn, .top-nombre3d-btn, .top-cortadorstl-btn{
+  .top-ajustes-btn, .top-nombre3d-btn, .top-cortadorstl-btn, .top-escala-btn{
     position: fixed;
     top: calc(env(safe-area-inset-top, 0px) + 14px);
     z-index: 41;
@@ -121,7 +121,8 @@
   .top-ajustes-btn{ right: 16px; }
   .top-nombre3d-btn{ right: 62px; }
   .top-cortadorstl-btn{ right: 108px; }
-  .top-ajustes-btn.active, .top-nombre3d-btn.active, .top-cortadorstl-btn.active{ color: var(--orange); background: var(--orange-dim); }
+  .top-escala-btn{ right: 154px; }
+  .top-ajustes-btn.active, .top-nombre3d-btn.active, .top-cortadorstl-btn.active, .top-escala-btn.active{ color: var(--orange); background: var(--orange-dim); }
   .tab-bar-btn.active{ color: var(--orange); background: var(--orange-dim); }
 
   header{ margin-bottom: 24px; display:flex; justify-content: space-between; align-items:flex-start; gap: 12px; }
@@ -2165,6 +2166,35 @@
   </div>
   </div><!-- /tab-panel cortadorstl -->
 
+  <div class="tab-panel hidden" data-tab="escala" id="tabPanelEscala">
+  <!-- ESCALA % -->
+  <div class="card">
+    <p class="card-title">Escala % <span class="tag">PARA EL LAMINADOR</span></p>
+    <p style="font-size:12.5px;color:var(--text-dim);margin:0 0 4px;">Poné cuánto mide ahora y a cuánto lo querés llevar — te doy el porcentaje para escribir en el campo "Escalar" de tu laminador (con escala uniforme activada).</p>
+
+    <div class="field field-wide">
+      <div>
+        <label for="escalaActual">Mide ahora</label>
+        <small>La medida real de la figura armada (alto, ancho o largo — la que te importe mantener)</small>
+      </div>
+      <div class="input-box"><input type="number" id="escalaActual" min="0" step="0.1" inputmode="decimal" placeholder="24"></div>
+    </div>
+    <div class="field field-wide">
+      <div>
+        <label for="escalaDeseada">Lo quiero a</label>
+        <small>Misma unidad que arriba (cm, mm o pulgadas — no importa cuál, solo que sea la misma en los dos campos)</small>
+      </div>
+      <div class="input-box"><input type="number" id="escalaDeseada" min="0" step="0.1" inputmode="decimal" placeholder="16"></div>
+    </div>
+
+    <div class="card" id="escalaResultCard" style="margin:8px 0 0;">
+      <p class="card-title">Porcentaje a poner en el laminador</p>
+      <p id="escalaResultPct" style="font-size:32px;font-weight:800;margin:0 0 4px;color:var(--orange);">—</p>
+      <p id="escalaResultNota" style="font-size:12.5px;color:var(--text-dim);margin:0;"></p>
+    </div>
+  </div>
+  </div><!-- /tab-panel escala -->
+
   <div class="tab-panel hidden" data-tab="ajustes" id="tabPanelAjustes">
   <!-- AJUSTES -->
   <div class="card account-banner">
@@ -2263,6 +2293,7 @@
 
 <button type="button" class="top-nombre3d-btn" id="topNombre3dBtn" title="Nombre 3D">🔤</button>
 <button type="button" class="top-cortadorstl-btn" id="topCortadorStlBtn" title="Cortador de STL">✂️</button>
+<button type="button" class="top-escala-btn" id="topEscalaBtn" title="Escala %">📐</button>
 <button type="button" class="top-ajustes-btn" id="topAjustesBtn" title="Ajustes">⚙️</button>
 
 <div class="toast" id="toast"></div>
@@ -5444,6 +5475,7 @@
     ajustes: { eyebrow: 'AJUSTES', h1: 'Preferencias de la app', p: 'Cuenta, tema, moneda y más.' },
     nombre3d: { eyebrow: 'NOMBRE 3D', h1: 'Vista previa para el cliente', p: 'Escribe un nombre y mira cómo quedaría en 3D.' },
     cortadorstl: { eyebrow: 'CORTADOR DE STL', h1: 'Dividí un modelo para imprimirlo por partes', p: 'Subí un modelo, indicá tu impresora y generá las piezas.' },
+    escala: { eyebrow: 'ESCALA %', h1: 'Calculá el % de escala', p: 'Decí cuánto mide y a cuánto lo querés llevar, y te damos el porcentaje para el laminador.' },
   };
   function applyActiveTab(tab){
     tabPanels.forEach(p => p.classList.toggle('hidden', p.dataset.tab !== tab));
@@ -5497,6 +5529,34 @@
   topNombre3dBtn.addEventListener('click', () => setActiveTab('nombre3d'));
   const topCortadorStlBtn = document.getElementById('topCortadorStlBtn');
   topCortadorStlBtn.addEventListener('click', () => setActiveTab('cortadorstl'));
+  const topEscalaBtn = document.getElementById('topEscalaBtn');
+  topEscalaBtn.addEventListener('click', () => setActiveTab('escala'));
+
+  // ---------- Escala %: a qué porcentaje escalar en el laminador ----------
+  (function(){
+    const actualInput = document.getElementById('escalaActual');
+    const deseadaInput = document.getElementById('escalaDeseada');
+    const resultPct = document.getElementById('escalaResultPct');
+    const resultNota = document.getElementById('escalaResultNota');
+    function recalcular(){
+      const actual = parseFloat(actualInput.value);
+      const deseada = parseFloat(deseadaInput.value);
+      if(!(actual > 0) || !(deseada >= 0)){
+        resultPct.textContent = '—';
+        resultNota.textContent = '';
+        return;
+      }
+      const pct = (deseada / actual) * 100;
+      resultPct.textContent = pct.toFixed(2) + '%';
+      resultNota.textContent = pct > 100
+        ? 'Lo estás agrandando — poné este % en el campo de escala (con escala uniforme activada).'
+        : (pct < 100
+          ? 'Lo estás achicando — poné este % en el campo de escala (con escala uniforme activada).'
+          : 'Ya está en el tamaño que querés — no hace falta escalar.');
+    }
+    actualInput.addEventListener('input', recalcular);
+    deseadaInput.addEventListener('input', recalcular);
+  })();
 
   // ---------- cuenta de Google / Firestore ----------
   const accountLabel = document.getElementById('accountLabel');
